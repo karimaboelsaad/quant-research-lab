@@ -14,7 +14,7 @@ The answer from the frozen final experiment is **no**. That is the useful result
 - Separate underlying strategy costs and dynamic allocation-overlay costs.
 - Frozen cost sensitivity, stationary-bootstrap intervals, and a block timing-placebo test.
 - One command produces all final tables, four figures, a report, and a reproducibility manifest.
-- 354 automated tests.
+- Optional PostgreSQL workflow for versioned price data and queryable research results.
 
 ## Final result
 
@@ -187,6 +187,18 @@ output/
 
 The manifest records the full configuration, data and config hashes, package versions, random seed, Git commit and dirty state, OOS dates, unused trailing rows, and hashes of every output artifact.
 
+### Run with PostgreSQL
+
+With the PostgreSQL option, the backtest reads an imported price snapshot and saves summary metrics with a run ID and the dataset it used. You can compare experiments in SQL and find the detailed tables, report, and figures in the output directory.
+
+After [setting up the database and importing the prices](data/README.md#postgresql-research-workflow), run:
+
+```bash
+python run_research.py --postgres-dataset research-2010-2025 --output-dir output/postgres
+```
+
+CSV is the default. The [SQL examples](sql/queries.sql) show how to join metrics to their runs, calculate daily returns with `LAG()`, and inspect a price lookup with `EXPLAIN`.
+
 ## Data
 
 `download_data.py` retrieves adjusted closes through [yfinance](https://ranaroussi.github.io/yfinance/reference/api/yfinance.download.html) with `auto_adjust=True` and builds complete intersection calendars. The configured range is 1 January 2010 to 1 January 2026; the end date is exclusive, so the last possible observation is 31 December 2025.
@@ -195,7 +207,7 @@ Downloaded market data is ignored rather than redistributed. Exact input hashes 
 
 ## Testing
 
-The repository currently has 354 passing tests. They cover formulas and input validation as well as behavioral failures that are easy to miss in backtests:
+The tests cover formulas and input validation as well as behavioral failures that are easy to miss in backtests:
 
 - first deployment from cash and parameter changes at window boundaries;
 - pair beta changes and leg-level turnover;
@@ -206,7 +218,7 @@ The repository currently has 354 passing tests. They cover formulas and input va
 - bootstrap reproducibility and edge cases;
 - predictive and non-predictive timing-placebo behavior;
 - frozen cost sensitivity;
-- a full synthetic pipeline artifact smoke test.
+- full synthetic pipeline smoke tests for the CSV path and the PostgreSQL path with a simulated database.
 
 GitHub Actions runs the same suite on supported Python versions.
 
@@ -228,7 +240,9 @@ This is a research and backtesting project, not investment advice or a live trad
 config/default.json       Frozen experiment definition
 download_data.py          Reproducible adjusted-price download
 run_research.py           One-command final pipeline
+sql/                      PostgreSQL schema, price import, and example queries
 src/data.py               Shared validation and data contracts
+src/postgres_*.py          PostgreSQL price reader and run history writer
 src/metrics.py            Shared performance metrics
 src/*_optimise.py         Chronological candidate evaluation
 src/*_walk_forward.py     Expanding-window OOS evaluation

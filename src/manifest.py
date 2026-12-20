@@ -72,31 +72,38 @@ def describe_data_file(path):
     }
 
 
-def build_run_manifest(config_path=DEFAULT_CONFIG_PATH,run_metadata=None):
+def build_run_manifest(config_path=DEFAULT_CONFIG_PATH,run_metadata=None,*,postgres_inputs=None):
     config_path=resolve_project_path(config_path)
     config=load_config(config_path)
-    data_config=config["data"]
-    data_files={
-        "single_asset":describe_data_file(data_config["single_asset_path"]),
-        "multi_asset":describe_data_file(data_config["multi_asset_path"]),
-        "pair":describe_data_file(data_config["pair_path"])
-    }
-    window_config=config["walk_forward"]
-
-    for description in data_files.values():
-        description["unused_trailing_rows"]=calculate_unused_walk_forward_rows(description["rows"],window_config["initial_train_size"],window_config["validation_size"],window_config["test_size"])
 
     manifest={
         "generated_at_utc":datetime.now(timezone.utc).isoformat(),
         "config_path":str(config_path.relative_to(PROJECT_ROOT)) if config_path.is_relative_to(PROJECT_ROOT) else str(config_path),
         "config_sha256":calculate_file_sha256(config_path),
         "config":config,
-        "data_files":data_files,
         "python_version":platform.python_version(),
         "package_versions":get_package_versions(["pandas","numpy","statsmodels","yfinance","matplotlib","pytest"]),
         "git":get_git_state(),
         "run_metadata":run_metadata or {}
     }
+
+    if postgres_inputs is None:
+        data_config=config["data"]
+        descriptions={
+            "single_asset":describe_data_file(data_config["single_asset_path"]),
+            "multi_asset":describe_data_file(data_config["multi_asset_path"]),
+            "pair":describe_data_file(data_config["pair_path"])
+        }
+        manifest["data_files"]=descriptions
+    else:
+        descriptions={name:description.copy() for name,description in postgres_inputs["panels"].items()}
+        manifest["postgresql_inputs"]={"dataset_id":postgres_inputs["dataset_id"],"panels":descriptions}
+        manifest["package_versions"].update(get_package_versions(["psycopg"]))
+
+    window_config=config["walk_forward"]
+
+    for description in descriptions.values():
+        description["unused_trailing_rows"]=calculate_unused_walk_forward_rows(description["rows"],window_config["initial_train_size"],window_config["validation_size"],window_config["test_size"])
 
     return manifest
 

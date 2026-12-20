@@ -3,12 +3,15 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from run_research import REQUIRED_ARTIFACTS,run_research
 from src.config import load_config
+from src.manifest import calculate_file_sha256
 
 
-def test_run_research_creates_complete_artifact_set(tmp_path):
+@pytest.mark.parametrize("postgres_dataset_id", [None, "test-snapshot"])
+def test_run_research_creates_complete_artifact_set(tmp_path,monkeypatch,postgres_dataset_id):
     rng=np.random.default_rng(21)
     observations=90
     dates=pd.date_range("2020-01-01",periods=observations,freq="B")
@@ -45,7 +48,20 @@ def test_run_research_creates_complete_artifact_set(tmp_path):
     config_path.write_text(json.dumps(config),encoding="utf-8")
     output_dir=tmp_path/"output"
 
-    results=run_research(config_path,output_dir)
+    saved_runs=[]
+    if postgres_dataset_id is not None:
+        portfolio=pd.read_csv(multi_path,parse_dates=["Date"])
+        pair=pd.read_csv(pair_path,parse_dates=["Date"])
+        inputs={"dataset_id":postgres_dataset_id,"panels":{
+            "portfolio":{"source_file_sha256":calculate_file_sha256(multi_path),"rows":observations},
+            "pair":{"source_file_sha256":calculate_file_sha256(pair_path),"rows":observations}
+        }}
+        monkeypatch.setattr("run_research.load_postgres_research_inputs",lambda *args:(portfolio,pair,inputs))
+        monkeypatch.setattr("run_research.save_postgres_run",lambda *args:saved_runs.append(args))
+        for path in [single_path,multi_path,pair_path]:
+            path.unlink()
+
+    results=run_research(config_path,output_dir,postgres_dataset_id=postgres_dataset_id)
 
     assert all((output_dir/path).exists() for path in REQUIRED_ARTIFACTS)
     assert (output_dir/"run_manifest.json").exists()
@@ -56,3 +72,13 @@ def test_run_research_creates_complete_artifact_set(tmp_path):
     assert {"ValidationRank","SelectionFrequency","Selected"}.issubset(results["parameter_stability"].columns)
     assert set(results["summary_metrics"]["ComparisonPeriod"])=={"common_oos","separate_pair_oos"}
     assert results["manifest"]["run_metadata"]["evaluation_type"]=="frozen_walk_forward_oos"
+    if postgres_dataset_id is not None:
+        manifest=json.loads((output_dir/"run_manifest.json").read_text(encoding="utf-8"))
+        assert "data_files" not in manifest
+        assert manifest["postgresql_inputs"]["dataset_id"]==postgres_dataset_id
+        assert manifest["postgresql_inputs"]["panels"]["portfolio"]["unused_trailing_rows"]==5
+        [(run_id,dataset_id,config_hash,summary_metrics)]=saved_runs
+        assert run_id==manifest["run_metadata"]["run_id"]
+        assert dataset_id==postgres_dataset_id
+        assert config_hash==manifest["config_sha256"]
+        pd.testing.assert_frame_equal(summary_metrics,results["summary_metrics"])
